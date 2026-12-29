@@ -1,9 +1,3 @@
-"""Ways to get text from a model. Pick one. All return a string.
-
-Ollama (free, local):   pip install ollama ; ollama pull qwen2.5:3b
-Mock (no model):        MockLLM(["{...}", "{...}"]) returns scripted replies in order. Label it in your write-up.
-"""
-
 
 def ollama_chat(prompt, model="qwen2.5:3b", schema=None):
     import ollama  # only needed if you use it
