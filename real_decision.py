@@ -555,6 +555,53 @@ def parse_json(text):
     except json.JSONDecodeError:
         return None
 
+# -_-_-_-_-_-_ Decide your FAAATTTEE!! _-_-_-_-_-_- #
+
+def ask_model(model, instruction, observation, problems_with, backup):
+    # Let's let the model propose...
+    #  Retry once, then fall back to the rules' answer
+    prompt = (f"Mission: {instruction}\nObservation: {json.dumps(observation)}\n"
+              f"Actions and arguments: {json.dumps(ACTIONS)}\n"
+              'Reply only with JSON: {"action": {...}, "reason": "..."}')
+    # First attempt plus one retry
+    for _ in range(2):
+        reply = parse_json(model(prompt))
+        # The model is checked exactly like the rules
+        problems = problems_with(reply.get("action")) if reply else ["reply was not JSON"]
+        if not problems:
+            return {"action": reply["action"], "reason": reply.get("reason", "No reason given."),
+                    "confidence": 0.5, "unknowns": backup["unknowns"], "source": "llm"}
+        # Tell the model what was wrong before retrying
+        # Hold their little finger and walk them through their mistake
+        prompt += f"\nRejected: {problems}. Try again."
+    return {**backup, "source": "fallback"}
+
+
+def decide(instruction, current_observation, prior_experiences, current_run_memory, model=None):
+    mission = parse_mission(instruction)
+    evidence = build_evidence(current_observation, prior_experiences, current_run_memory)
+
+    def problems_with(action):
+        # Check the shape first, then the safety rules
+        return (check_format(action, current_observation)
+                or check_rules(action, current_observation, mission, current_run_memory))
+
+    # The first safe proposal wins 
+    answer = None
+    for rule in RULES:
+        proposal = rule(mission, evidence)
+        if proposal and not problems_with(proposal["action"]):
+            answer = {**proposal, "source": "rules"}
+            break
+        # Exploration in the face of danger
+    if answer is None:
+        answer = {**propose("EXPLORE", "No rule gave a safe action, so look around.", 0.2), "source": "fallback"}
+        if problems_with(answer["action"]):
+            answer = {**report(evidence, "No safe action is left.", 0.2), "source": "fallback"}
+    answer["unknowns"] = answer["unknowns"] + mission["missing_or_ambiguous"] + evidence["unread"]
+    if model is None:
+        return answer
+    return ask_model(model, instruction, current_observation, problems_with, answer)
 
 
 
