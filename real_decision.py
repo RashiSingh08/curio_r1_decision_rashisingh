@@ -502,6 +502,58 @@ def rule_move(mission, evidence):
 RULES = [rule_photograph, rule_finished, rule_low_budget, rule_inspect,
          rule_exhausted, rule_explore, rule_move]
 
+# _-_-_-_-_-_- Checks -_-_-_-_-_-_ #
+
+def check_format(action, observation):
+    if not isinstance(action, dict) or action.get("action") not in ACTIONS:
+        return [f"unknown action: {action!r}"]
+    problems = [f"missing argument '{a}'" for a in ACTIONS[action["action"]] if a not in action]
+    if action["action"] == MOVE and action.get("direction") not in get_exits(observation):
+        problems.append(f"no doorway to the {action.get('direction')}")
+    if action["action"] in ("INSPECT", "TAKE_PICTURE"):
+        ids = {d["det_id"] for d in observation.get("detections", [])}
+        if action.get("target") not in ids:
+            problems.append(f"target {action.get('target')} is not in the current detections")
+    return problems
+
+
+def check_rules(action, observation, mission, current_run_memory):
+    # Safety layer: restrictions, repeated failures, budget and honesty
+    evidence = build_evidence(observation, [], current_run_memory)
+    name, problems = action.get("action"), []
+    if name == MOVE:
+        if action.get("direction") in forbidden_directions(mission, evidence):
+            problems.append("that door leads to a restricted room")
+        if action.get("direction") in blocked_directions(evidence):
+            problems.append("that door failed recently")
+    # The last step belongs to the report
+    if evidence["steps_left"] <= 1 and name != "STOP_AND_REPORT":
+        problems.append("only enough steps left to report")
+    # Never claim success without a picture
+    # Like, its literally the JOB
+    # So, gotta check once...
+    if name == "STOP_AND_REPORT":
+        claim = action.get("report")
+        if not isinstance(claim, dict):
+            problems.append("report must be a dictionary")
+        elif claim.get("found") and not evidence["photos"] and "photo_taken" not in evidence["flags"]:
+            problems.append("claims found without a picture")
+    # Do not repeat an identical action that failed here (No doors here. Doors are handled above)
+    if name != MOVE and any(e["action"] == action and e["status"] == "failed"
+                            and e.get("location_id") == evidence["location"] for e in evidence["events"]):
+        problems.append("this exact action already failed here")
+    return problems
+
+
+def parse_json(text):
+    # JSON files into play
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        return None
+    try:
+        return json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return None
 
 
 
